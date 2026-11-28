@@ -26,18 +26,18 @@ The application is `qits-egress`, image `qits/qits-egress`, two replicas.
 
 | Port | What | Reached by |
 |---|---|---|
-| 8080 | Quarkus HTTP, the **management** listener: `/egress/api` (the grant-table door, the Claude credential door (qits-2664), and the forward websocket `GET /egress/api/forward` that splices to 8081, qits-2654) and `/egress/q` (health) | `https://egress.qits.<domain>/egress` through the **public** edge; the deployer's healthcheck at `/egress/q/health/ready` |
-| 8081 | Vert.x server (HTTP/1.1, no h2c), the **proxy**: gateway form `/<route>/<rest>` (qits-2620), streams, WebSockets, scrubbing and the drain (qits-2621), absolute-form `HTTP(S)_PROXY` requests and `CONNECT` (qits-2622) | `http://${QITS_ENVIRONMENT}-qits-egress:8081`, the wire alias on qits-net only; no edge routes it |
-| 8082 | Vert.x server, TLS (JDK engine, HTTP/1.1), the **TLS proxy** (qits-2759): the same handler as 8081, every form; its server certificate is this service's workload certificate, and a client certificate is the caller's identity when no bearer is sent. Opens once a workload certificate is held | `https://${QITS_ENVIRONMENT}-qits-egress:8082` (`HTTPS_PROXY=https://…:8082` too), the wire alias on qits-net only |
+| 8080 | Quarkus HTTP, the **management** listener: `/egress/api` (the grant-table door, the Claude credential door (qits-2664), and the forward websocket `GET /egress/api/forward` that splices to 8081, qits-2654) and `/egress/q` (health) | `https://egress.qits.<domain>/egress` through the **private** edges (`exposure: private`, qits-2745); the deployer's healthcheck at `/egress/q/health/ready` |
+| 8081 | Vert.x server (HTTP/1.1, no h2c), the **proxy**: gateway form `/<route>/<rest>` (qits-2620), streams, WebSockets, scrubbing and the drain (qits-2621), absolute-form `HTTP(S)_PROXY` requests and `CONNECT` (qits-2622) | `http://${QITS_ENVIRONMENT}-qits-egress:8081`, the wire alias on qits-private only; no edge routes it |
+| 8082 | Vert.x server, TLS (JDK engine, HTTP/1.1), the **TLS proxy** (qits-2759): the same handler as 8081, every form; its server certificate is this service's workload certificate, and a client certificate is the caller's identity when no bearer is sent. Opens once a workload certificate is held | `https://${QITS_ENVIRONMENT}-qits-egress:8082` (`HTTPS_PROXY=https://…:8082` too), the wire alias on qits-private only: the edges' Hetzner DNS and ACME calls (qits-2784) |
 | 8443 | Vert.x server, TLS, bound to **127.0.0.1 only**: the **interception** listener, where a granted `CONNECT`'s TLS ends (qits-2644) | only by the proxy's own tunnels; nothing outside the process' network namespace |
 
 ## The grant table is pushed, not pulled
 
 qits-deployments computes the grant table (every application's `.config/qits/egress.yml` routes and
-the refusals) and serves it at `GET /deployments/api/egress-grants`. But qits-deployments is
-`exposure: private`, and qits-egress is **public** (its first caller, qits-edge, is on qits-net, and
-a service sits on exactly one network): a public service cannot reach a private one. Private →
-public works — the deployer already pushes the edge's route table that way — so:
+the refusals) and serves it at `GET /deployments/api/egress-grants`. qits-egress was public when this
+was built, and a public service cannot reach a private one, so the deployer pushes the table. Since
+qits-2745 both are private and either could dial the other, but the push stays: it works from either
+side and is pacted, and a pull would change both services for nothing. So:
 
 - qits-deployments **pushes** the table: `PUT /egress/api/grant-table`, admitted only for the
   deployer's own client (`sub` = `${QITS_ENVIRONMENT}-qits-deployments`, `qits:system`). It pushes
@@ -54,10 +54,12 @@ the gateway answers every call 503.
 
 ## The forward (8080, `GET /egress/api/forward`, qits-2654)
 
-A container on a runner lease (a TARGET workspace, a project agent, the front desk) has no qits-net
+A container on a runner lease (a TARGET workspace, a project agent, the front desk) has no qits-private
 and cannot dial the wire alias; the edges pass websocket upgrades on every route but no layer-4
 traffic. So `qits egress forward` in the container (qits-2655) listens on `127.0.0.1:3128` and opens
-one websocket per TCP connection to `wss://egress.qits.<domain>/egress/api/forward`, and this door
+one websocket per TCP connection to `wss://egress.qits.<domain>/egress/api/forward` (the private
+edge, through the node tunnel or the resolver edge's VIP; on a workstation, through the network-access
+companion), and this door
 (`proxy/ForwardDoor`, a Vert.x route on the Quarkus router — no websockets extension) splices it to
 the proxy listener. Policy and identity stay on 8081.
 
@@ -233,9 +235,9 @@ The gateway form, one call in this order (`proxy/EgressProxy`):
 
 A route `target: platform:<label>` reaches the platform service `<label>` at its public edge host,
 `https://<label>.qits.${QITS_DOMAIN}` (`qits.egress.platform.origin`, `{label}` replaced;
-`QITS_DOMAIN` is injected into every container). qits-egress is public, so only **public** platform
-services can be reached this way (the epic's 2026-11-25 correction); a private one needs a private
-egress variant.
+`QITS_DOMAIN` is injected into every container). qits-egress is private (qits-2745), and its resolver
+answers a private service's host with the private edge and a public one's with the public edge, so
+both can be reached this way.
 
 - **The caller's bearer is exchanged** at qits-idp (RFC 8693, qits-2613;
   `identity/IdpTokenExchange`, `identity/PlatformBearers`): `POST <idp>/token`, the base the
@@ -275,7 +277,7 @@ A client configured with `HTTPS_PROXY=http://<any user>:<bearer>@${QITS_ENVIRONM
   request's — scheme, host, port with each scheme's default — and whose base path prefixes the
   path on a segment boundary; of several, the longest base path. A platform route's origin is
   `https://<label>.qits.${QITS_DOMAIN}`. `http://host[:80]/…` also matches a route
-  `https://host[:443]`: a client may send plain http on qits-net, and the gateway is the TLS client —
+  `https://host[:443]`: a client may send plain http on the wire alias, and the gateway is the TLS client —
   nothing leaves in plain http that the route did not declare. (A client that tunnels its
   `https://` URLs with `CONNECT` gets the same treatment inside the tunnel, below.) Then the same method check,
   injection, scrubbing and audit as the gateway form, the upstream path being the request's own.
@@ -316,8 +318,8 @@ reason=passthrough-<reason>`:
 
 A name that does not resolve is **502** `{"error":"the target cannot be resolved"}`, reason
 `passthrough-unresolved`. **Resolved once, every address checked, the checked address dialled** —
-never the name again — so a DNS answer that changes in between (rebinding) cannot reach qits-net,
-where this process sits beside every platform service. The `Host` sent is still the name. Audit
+never the name again — so a DNS answer that changes in between (rebinding) cannot reach qits-private,
+where this process sits beside every private platform service. The `Host` sent is still the name. Audit
 of an allowed one: `decision=ALLOW route=- … passthrough=true` (plus ` via=forward` over a forward).
 `qits.egress.passthrough.enabled=false` turns it off.
 
@@ -558,7 +560,7 @@ Log lines on logger `eu.wohlben.qits.egress.tls`:
 
 ## What it may call
 
-qits-egress is public, so it reaches **public platform services only**: qits-idp (at
+qits-egress is private (qits-2745), so it reaches **every platform service**, public and private: qits-idp (at
 `https://idp.qits.<domain>/idp`: JWKS, discovery, introspection and the token exchange, each with a
 pact row in `pacts/qits-egress-service_qits-idp-service.json`), qits-certificates' leaf and anchors
 doors (at `https://certificates.qits.<domain>/certificates`, through the edge), qits-observability's
@@ -566,15 +568,15 @@ OTLP intake,
 public targets of platform routes, and — for a principal with a project, through the passthrough —
 public addresses of outside hosts (never a private one, never a platform name), and the Claude hosts
 (`api.anthropic.com`, `platform.claude.com`, `claude.ai`: the agents' calls, and the held login's
-refresh at `platform.claude.com/v1/oauth/token`). qits-projects, qits-deployments, qits-ci and every other private service are unreachable
-from it — never add a call to one. A private caller or target needs a private egress variant, which
-is follow-up work.
+refresh at `platform.claude.com/v1/oauth/token`). A new call to a platform service still needs its pact row and
+an entry in `OutboundCallGuardTest`, whichever network the service is on.
 
 ## Deployment
 
 `.config/qits/deployments.yml`: `host: egress`, `routes: /egress`, `health_path:
 /egress/q/health/ready`, `resources: postgresql:db:qits_egress, idp:client`, `replicas: 2`,
-`stop_grace_period: 6m`, no `exposure:` (public). With `replicas:` there is no `publishes:` and no
+`stop_grace_period: 6m`, `exposure: private` (qits-2745: the private edges only; `qits_egress` moved to
+the private Postgres with its first deploy). With `replicas:` there is no `publishes:` and no
 stop-first.
 
 Shutdown, on SIGTERM:

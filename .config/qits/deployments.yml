@@ -6,9 +6,10 @@
 application: qits-egress
 
 # https://egress.qits.<domain>/egress: the MANAGEMENT listener (8080) — the API at /egress/api (the
-# grant-table door qits-deployments pushes to, qits-2620) and health at /egress/q. The PROXY
-# listener (8081, qits-2620) is not routed by any edge: callers reach it on the wire alias
-# ${QITS_ENVIRONMENT}-qits-egress:8081 on qits-net.
+# grant-table door qits-deployments pushes to, qits-2620) and health at /egress/q, served by the
+# private edges (below). The PROXY listeners (8081, qits-2620; 8082 over TLS, qits-2759) are not
+# routed by any edge: callers reach them on the wire alias ${QITS_ENVIRONMENT}-qits-egress:8081 and
+# :8082 on qits-private.
 host: egress
 routes: /egress
 health_path: /egress/q/health/ready
@@ -29,8 +30,27 @@ replicas: 2
 # (application.properties). A restart must drop no running call.
 stop_grace_period: 6m
 
-# PUBLIC, deliberately — no `exposure:` key. Its first caller, qits-edge, is on qits-net, and a
-# service sits on exactly one network (qits-2174). The consequence: it can reach PUBLIC platform
-# services only. qits-projects, qits-deployments, qits-ci and every other private service are
-# unreachable from here, which is why the grant table is PUSHED to it by qits-deployments
-# (private → public works) rather than pulled.
+# PRIVATE (qits-2745, umbrella qits-2737): served by qits-edge-private and qits-edge-overlay only,
+# reached through the WireGuard tunnel or the qits-private overlay. A service sits on exactly one
+# network (qits-2174), and this one was public only because its first caller, the public edge's
+# Hetzner DNS and ACME calls, dialled the wire alias from qits-net. Every caller now resolves
+# through the private edge's DNS:
+#   - `qits egress forward` in workspace, desk, agent and CI lease containers, local and on remote
+#     targets (the VIP or 100.96.0.1 first), which carries every agent's model API traffic;
+#   - qits-deployments' grant-table push (PUT/GET /egress/api/grant-table), through the VIP. It
+#     stays a push: it works from either side and is pacted;
+#   - the edges' Hetzner DNS and ACME calls, on the wire alias :8082 from qits-private:
+#     qits-edge-private writes once this alias resolves on its own network, and the public edge,
+#     which no longer reaches it, goes dormant by itself (qits-edge-service, qits-2784);
+#   - workstations, through the network-access companion (qits-platform-access-monorepo, qits-2745).
+# What it dials itself (idp, certificates, observability, Hetzner, the Claude hosts, the
+# passthrough's outside hosts) keeps working from qits-private: through docker_gwbridge while those
+# are public, and on qits-private once they are not. The public edge answers `egress` as withdrawn
+# (421), and HostRecords rewrites egress.qits.<domain> to the tunnel address.
+#
+# Its database, qits_egress (the grant table and the held Claude credential), moves to the private
+# Postgres, qits-oci-postgresql-private, with its data, verified, at the first deploy that carries
+# this line (qits-2175); the service is down for the copy, and every forward fails for those
+# seconds. Revert: delete this line, which moves qits_egress back to the public server with the
+# service, and with it the edges' Hetzner path back to the public edge.
+exposure: private

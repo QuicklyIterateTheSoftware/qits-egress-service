@@ -69,9 +69,9 @@ qits-maintenance's bumps — never by hand (a first adoption is the exception: i
 
 ## Conventions
 
-- **Two listeners, two audiences.** 8080 is behind the public edge (`host: egress`, `routes:
-  /egress`): the grant-table door and health. 8081 is the proxy, reached only on the wire alias
-  `${QITS_ENVIRONMENT}-qits-egress:8081`. Never put proxy traffic on 8080 or a management door on
+- **Two listeners, two audiences.** 8080 is behind the private edges (`host: egress`, `routes:
+  /egress`, `exposure: private`, qits-2745): the grant-table door and health. 8081 is the proxy, reached only on the wire alias
+  `${QITS_ENVIRONMENT}-qits-egress:8081` on qits-private. Never put proxy traffic on 8080 or a management door on
   8081. The one bridge is `GET /egress/api/forward` (`proxy/ForwardDoor`): a byte splice from an
   edge websocket to 8081 on `127.0.0.1`, deciding nothing itself but who opened it — every request
   over it is judged on 8081 like any other. Never serve or decide a proxied request on 8080. The third, the interception listener (`qits.egress.tls.port`, 8443), is bound to
@@ -93,14 +93,14 @@ qits-maintenance's bumps — never by hand (a first adoption is the exception: i
   served.
 - **The grant table is pushed** by qits-deployments (`PUT /egress/api/grant-table`, its client
   only) and stored in the database; this service never pulls it. Readiness never waits for it.
-- **Public, so public peers only.** No call to qits-projects, qits-deployments, qits-ci or any other
-  `exposure: private` service: from qits-net it times out or hits the public edge, which refuses it
-  (qits-agents paid for this in qits-2518).
+- **Private, so every peer is reachable** (qits-2745). It sits on qits-private, and its resolver
+  answers private services with the private edge and public ones with the public edge. The grant
+  table still arrives by push: do not turn it into a pull as a side effect of another change.
 - **Outbound calls** are guarded by `contracts/consumer/OutboundCallGuardTest`: only the classes in
   its `DIALLERS` reach an HTTP client, each named with the rows that cover its calls (the idp's
   discovery, JWKS, `introspectToken` and the exchange's `issueToken`). The proxy's upstream calls
   carry no pact: to a third party, or a platform route's call, which is the caller's own request
-  passed through to a public platform service.
+  passed through to a platform service.
 - **An exchanged bearer goes to a platform target only** (`PlatformOutbound` throws for any other
   route). Never put it in a header a third-party route forwards, never cache it under the token
   itself (`CallerIdentity.fingerprint`), never log it.
