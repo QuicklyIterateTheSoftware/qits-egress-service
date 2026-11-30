@@ -27,6 +27,12 @@ import java.util.Map;
  * where a platform route goes in the suites ({@link #platformOrigin}, the value of {@code
  * qits.egress.platform.origin}); it answers 200 and records what it received.
  *
+ * <p><b>And the suites' Claude token endpoint</b>: {@code /claude/v1/oauth/token} ({@link
+ * #claudeTokenUrl}, the value of {@code qits.egress.claude.token-url}), what the credential door
+ * refreshes a spent hand-over against (qits-2664). It answers 200 with {@link #CLAUDE_ROTATED_ACCESS}
+ * and {@link #CLAUDE_ROTATED_REFRESH}, or the status a test set ({@link #claudeTokenAnswer}), and
+ * counts its calls ({@link #claudeTokenCalls}).
+ *
  * <p><b>Why not MockIdp's own stubs.</b> A {@code @QuarkusTest} runs in Quarkus' class loader while
  * the config source that points the application at its idp is loaded in another, and MockIdp
  * accepts stubs only on the instance that started it. Everything here crosses loaders through
@@ -48,6 +54,22 @@ public final class SuiteIdp {
   static final String PLATFORM_URI = "qits.test.suite-platform.uri";
   static final String PLATFORM_AUTHORIZATION = "qits.test.suite-platform.authorization";
   static final String PLATFORM_LEAKED = "qits.test.suite-platform.leaked";
+
+  static final String CLAUDE_CALLS = "qits.test.suite-claude.calls";
+  static final String CLAUDE_STATUS = "qits.test.suite-claude.status";
+  static final String CLAUDE_REFRESH = "qits.test.suite-claude.refresh-token";
+
+  /** The access token the suites' Claude token endpoint rotates to. */
+  public static final String CLAUDE_ROTATED_ACCESS = "sk-ant-oat01-suite-rotated-access-5d1e";
+
+  /** The refresh token it rotates to. */
+  public static final String CLAUDE_ROTATED_REFRESH = "sk-ant-ort01-suite-rotated-refresh-8a7b";
+
+  /** The scopes it answers. */
+  public static final String CLAUDE_ROTATED_SCOPES = "user:inference user:profile";
+
+  /** Its {@code expires_in}, seconds. */
+  public static final long CLAUDE_ROTATED_LIFE = 28_800;
 
   static final String TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
 
@@ -115,6 +137,29 @@ public final class SuiteIdp {
               System.setProperty(PLATFORM_LEAKED, String.join(",", leaked));
               answer(exchange, 200, "{\"platform\":\"answered\"}");
             });
+        server.createContext(
+            "/claude/v1/oauth/token",
+            exchange -> {
+              JsonNode body = JSON.readTree(exchange.getRequestBody().readAllBytes());
+              System.setProperty(
+                  CLAUDE_CALLS, String.valueOf(Integer.getInteger(CLAUDE_CALLS, 0) + 1));
+              System.setProperty(CLAUDE_REFRESH, body.path("refresh_token").asText(""));
+              int status = Integer.getInteger(CLAUDE_STATUS, 200);
+              if (status != 200) {
+                answer(exchange, status, "{\"error\":\"invalid_grant\"}");
+                return;
+              }
+              answer(
+                  exchange,
+                  200,
+                  JSON.createObjectNode()
+                      .put("token_type", "Bearer")
+                      .put("access_token", CLAUDE_ROTATED_ACCESS)
+                      .put("refresh_token", CLAUDE_ROTATED_REFRESH)
+                      .put("expires_in", CLAUDE_ROTATED_LIFE)
+                      .put("scope", CLAUDE_ROTATED_SCOPES)
+                      .toString());
+            });
         server.start();
         parked = String.valueOf(server.getAddress().getPort());
         System.setProperty(PORT, parked);
@@ -129,6 +174,27 @@ public final class SuiteIdp {
   public static String platformOrigin() {
     String idp = ensureStarted();
     return idp.substring(0, idp.length() - "/idp".length()) + "/platform/{label}";
+  }
+
+  /** {@code qits.egress.claude.token-url} in the suites: this server's Claude token endpoint. */
+  public static String claudeTokenUrl() {
+    String idp = ensureStarted();
+    return idp.substring(0, idp.length() - "/idp".length()) + "/claude/v1/oauth/token";
+  }
+
+  /** What the Claude token endpoint answers from now on: 200 (the rotated pair) or this status. */
+  public static void claudeTokenAnswer(int status) {
+    System.setProperty(CLAUDE_STATUS, String.valueOf(status));
+  }
+
+  /** How many refreshes the Claude token endpoint was asked in this JVM. */
+  public static int claudeTokenCalls() {
+    return Integer.getInteger(CLAUDE_CALLS, 0);
+  }
+
+  /** The refresh token the last refresh sent. */
+  public static String claudeTokenLastRefresh() {
+    return System.getProperty(CLAUDE_REFRESH);
   }
 
   /**

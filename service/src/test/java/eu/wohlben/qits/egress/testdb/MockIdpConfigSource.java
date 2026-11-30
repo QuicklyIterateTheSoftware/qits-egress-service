@@ -22,6 +22,9 @@ public class MockIdpConfigSource implements ConfigSource {
   /** Where a platform route goes in the suites: SuiteIdp's {@code /platform/{label}}. */
   static final String PLATFORM_KEY = "qits.egress.platform.origin";
 
+  /** Where the Claude login is refreshed in the suites: SuiteIdp's Claude token endpoint. */
+  static final String CLAUDE_TOKEN_KEY = "qits.egress.claude.token-url";
+
   @Override
   public int getOrdinal() {
     return 500;
@@ -29,13 +32,16 @@ public class MockIdpConfigSource implements ConfigSource {
 
   @Override
   public Set<String> getPropertyNames() {
-    return Set.of(KEY, PLATFORM_KEY);
+    return Set.of(KEY, PLATFORM_KEY, CLAUDE_TOKEN_KEY);
   }
 
   @Override
   public String getValue(String propertyName) {
     if (KEY.equals(propertyName)) {
       return SuiteIdp.ensureStarted();
+    }
+    if (CLAUDE_TOKEN_KEY.equals(propertyName)) {
+      return SuiteIdp.claudeTokenUrl();
     }
     return PLATFORM_KEY.equals(propertyName) ? SuiteIdp.platformOrigin() : null;
   }

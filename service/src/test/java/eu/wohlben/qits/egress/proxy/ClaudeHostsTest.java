@@ -3,6 +3,8 @@ package eu.wohlben.qits.egress.proxy;
 import static eu.wohlben.qits.egress.proxy.ProxyWire.agentToken;
 import static eu.wohlben.qits.egress.proxy.ProxyWire.applicationToken;
 import static eu.wohlben.qits.egress.proxy.ProxyWire.basic;
+import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -12,7 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import eu.wohlben.qits.egress.claude.ClaudeCredentials;
 import eu.wohlben.qits.egress.store.ClaudeCredentialStore;
+import eu.wohlben.qits.egress.support.ContractCallers;
 import eu.wohlben.qits.egress.support.SuiteTls;
+import eu.wohlben.qits.egress.testdb.SuiteIdp;
 import io.quarkus.test.junit.QuarkusTest;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
@@ -57,7 +61,8 @@ import org.junit.jupiter.api.Test;
  * scrubbed out of the answers — an SSE answer still streamed — a WebSocket handshake takes the same
  * swap, and a login gone inside such a tunnel makes a placeholder request 503. With nothing held at
  * the {@code CONNECT} the tunnel is not intercepted at all: a blind passthrough splice (qits-2525's
- * outage fix). An application gets none of it.
+ * outage fix) — and so it is for a login held but unusable, expired with its refresh failed. An
+ * application gets none of it.
  *
  * <p>The Claude hosts are dialled on the suite's fake https upstream ({@link SuiteClaudeUpstream}:
  * {@code localhost:<port>}, its certificate for {@code localhost}); the request still names the
@@ -462,6 +467,57 @@ class ClaudeHostsTest {
   void withNothingHeldAClaudeHostIsSplicedBlind() throws Exception {
     store.clear();
     credentials.reload();
+    assertSplicedBlind();
+  }
+
+  @Test
+  void anExpiredLoginWhoseRefreshFailedIsNotIntercepted() throws Exception {
+    // Held, its access token spent and its refresh token dead: interception would only carry a
+    // dead token, so the Claude hosts are any other host again (qits-2664).
+    store.replace(
+        new ClaudeCredentialStore.Login(
+            ACCESS,
+            REFRESH,
+            Instant.now().minus(Duration.ofDays(30)),
+            null,
+            SCOPES,
+            "max",
+            "tier",
+            "hand-over suite"));
+    SuiteIdp.claudeTokenAnswer(400);
+    try {
+      credentials.refreshIfDue();
+    } finally {
+      SuiteIdp.claudeTokenAnswer(200);
+    }
+    assertNotNull(credentials.current(), "held still");
+    assertFalse(credentials.usable());
+    given()
+        .header("Authorization", ContractCallers.caller("agent", "qits:agent"))
+        .when()
+        .get("/egress/api/claude-credential")
+        .then()
+        .statusCode(200)
+        .body("held", equalTo(true))
+        .body("usable", equalTo(false));
+    assertSplicedBlind();
+
+    // A replace makes it usable: the next CONNECT is intercepted again.
+    audit.close();
+    holdALogin();
+    assertTrue(credentials.usable());
+    try (SSLSocket tls = tunnel(API)) {
+      Answer swapped = exchange(tls, get("/v1/models", API, "Bearer qits-egress-placeholder"));
+      assertEquals(200, swapped.head().status());
+    }
+    assertTrue(
+        audit.await(l -> l.contains(" method=CONNECT ")).contains(" tls=intercepted leafSerial="));
+    // Settled inside this test, so no line of it lands in the next one's audit.
+    assertTrue(audit.await(l -> l.contains(" method=GET ")).contains(" route=claude "));
+  }
+
+  /** A CONNECT to {@link #API} is the passthrough's blind splice: the upstream's own TLS. */
+  private void assertSplicedBlind() throws Exception {
     SuitePassthroughNetwork.NAMES.put(API, List.of(API_ADDRESS));
     SuitePassthroughNetwork.DIALS.put(
         API_ADDRESS + ":443", SocketAddress.inetSocketAddress(upstream.actualPort(), "127.0.0.1"));
