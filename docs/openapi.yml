@@ -135,7 +135,7 @@ paths:
         "403":
           description: Not the runner
         "409":
-          description: "adopt, and a login is held already"
+          description: "adopt, and a usable login is held already"
         "422":
           description: "The expiry missing, past or within the refresh margin, and\
             \ the refresh failed: nothing stored"

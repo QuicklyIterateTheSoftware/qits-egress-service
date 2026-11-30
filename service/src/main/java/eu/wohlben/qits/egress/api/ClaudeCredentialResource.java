@@ -31,9 +31,10 @@ import org.jboss.logging.Logger;
  *
  * <ul>
  *   <li>{@code PUT ?mode=adopt|replace} — {@code qits:target-runner} only, body the {@code
- *       claudeAiOauth} object. {@code adopt} stores only when nothing is held: 204, or 409 {@code
- *       {"held":true}} — decided before anything else, so a login that will not be stored is never
- *       refreshed. {@code replace} always stores (a fresh sign-in): 204. A placeholder token, a
+ *       claudeAiOauth} object. {@code adopt} stores only when nothing usable is held: 204, or 409 {@code
+ *       {"held":true}} while a usable login is held — decided before anything else, so a login
+ *       that will not be stored is never refreshed. A held login that is not usable (expired, its
+ *       last refresh failed) counts as nothing held: the hand-over replaces it. {@code replace} always stores (a fresh sign-in): 204. A placeholder token, a
  *       missing token, or another mode: 400.
  *   <li>A body whose {@code expiresAt} is missing, past or within {@code
  *       qits.egress.claude.refresh-margin} is <b>refreshed first</b> (the refresher's own request,
@@ -77,7 +78,7 @@ public class ClaudeCredentialResource {
       responseCode = "400",
       description = "Not adopt or replace, a token missing, or a placeholder")
   @APIResponse(responseCode = "403", description = "Not the runner")
-  @APIResponse(responseCode = "409", description = "adopt, and a login is held already")
+  @APIResponse(responseCode = "409", description = "adopt, and a usable login is held already")
   @APIResponse(
       responseCode = "422",
       description =
@@ -92,9 +93,19 @@ public class ClaudeCredentialResource {
       return refuse(Response.Status.BAD_REQUEST, problem);
     }
     String runner = identity.getPrincipal() == null ? "-" : identity.getPrincipal().getName();
-    // adopt never refreshes a login it will not store: the conflict is decided first.
-    if (ADOPT.equals(mode) && store.held().isPresent()) {
-      return held();
+    // adopt never refreshes a login it will not store: the conflict is decided first. A held login
+    // that cannot be used (expired, its last refresh failed) is no reason to refuse a live one: the
+    // hand-over replaces it, after the same refresh-before-store (qits-2664).
+    boolean overUnusable = false;
+    if (ADOPT.equals(mode)) {
+      Optional<ClaudeCredentialStore.Credential> held = store.held();
+      if (held.isPresent()) {
+        ClaudeCredentialStore.Credential dead = held.get();
+        if (ClaudeCredentials.usable(dead.expiresAt(), dead.lastRefreshError(), Instant.now())) {
+          return held();
+        }
+        overUnusable = true;
+      }
     }
     String accessToken = login.accessToken();
     String refreshToken = login.refreshToken();
@@ -133,7 +144,10 @@ public class ClaudeCredentialResource {
             login.subscriptionType(),
             login.rateLimitTier(),
             (ADOPT.equals(mode) ? "hand-over " : "sign-in ") + runner);
-    if (ADOPT.equals(mode)) {
+    if (overUnusable) {
+      LOG.infof("the held claude credential cannot be used: the hand-over by %s replaces it", runner);
+      store.replace(stored);
+    } else if (ADOPT.equals(mode)) {
       if (!store.adopt(stored)) {
         return held();
       }
