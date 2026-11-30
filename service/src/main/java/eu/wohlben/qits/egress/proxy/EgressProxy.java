@@ -679,12 +679,13 @@ public class EgressProxy {
     }
     audit.target(authority.toString(), "-");
     boolean mayPass = passthrough.applies(verdict.principal());
-    // A Claude host is intercepted only while a login is held (this replica's copy, re-read every
-    // 30 s; no store read here): with none held it is any other host, so a container without the
-    // platform's anchor in its trust store keeps reaching Claude until the hand-over.
+    // A Claude host is intercepted only while a login is held AND usable (this replica's copy,
+    // re-read every 30 s; no store read here): with none held, or one whose token has expired and
+    // whose refresh failed (qits-2664), it is any other host, so a container without the
+    // platform's anchor in its trust store keeps reaching Claude with its own login.
     boolean claudeHost =
         claude.serves(verdict.principal(), authority.host(), authority.port())
-            && claudeCredentials.current() != null;
+            && claudeCredentials.usable();
     GrantIndex.Table table = grants.current();
     if (table == null && !mayPass && !claudeHost) {
       refuse(request, audit, 503, "no-table", error("no grant table yet"));

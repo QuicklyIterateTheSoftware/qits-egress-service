@@ -131,8 +131,8 @@ a token; the records' `toString` names none.
 
 | Door | Who | Answers |
 |---|---|---|
-| `PUT /egress/api/claude-credential?mode=adopt\|replace`, body the `claudeAiOauth` object (`accessToken`, `refreshToken`, `expiresAt` and `refreshTokenExpiresAt` in epoch ms, `scopes[]`, `subscriptionType`, `rateLimitTier`) | `qits:target-runner` only (the runner's idp client) | `adopt`: 204 stored when nothing is held, 409 `{"held":true}` otherwise; `replace`: 204 always (a fresh sign-in; clears the refresh state); 400 for a placeholder token, a missing token or `expiresAt`, or another mode |
-| `GET /egress/api/claude-credential` | `qits:agent`, `qits:system`, `qits:admin`, `qits:target-runner` | 200 `{held, expiresAt, refreshExpiresAt, scopes, subscriptionType, rateLimitTier, source, updatedAt, lastRefreshAt, lastRefreshError}` — never a token; `held: false` and the rest null when none is held |
+| `PUT /egress/api/claude-credential?mode=adopt\|replace`, body the `claudeAiOauth` object (`accessToken`, `refreshToken`, `expiresAt` and `refreshTokenExpiresAt` in epoch ms, `scopes[]`, `subscriptionType`, `rateLimitTier`) | `qits:target-runner` only (the runner's idp client) | `adopt`: 204 stored when nothing is held, 409 `{"held":true}` otherwise (decided first: a login that will not be stored is never refreshed); `replace`: 204 always (a fresh sign-in; clears the refresh state); a body whose `expiresAt` is missing, past or within `refresh-margin` is **refreshed first** (the refresher's own request) and the rotated pair with its new expiry stored, never the stale one — a failed refresh is 422 `{"error":"login cannot be refreshed","status":<the token endpoint's status, null when it answered nothing>}` and stores nothing (a held login stays untouched); 400 for a placeholder token, a missing token, or another mode |
+| `GET /egress/api/claude-credential` | `qits:agent`, `qits:system`, `qits:admin`, `qits:target-runner` | 200 `{held, usable, expiresAt, refreshExpiresAt, scopes, subscriptionType, rateLimitTier, source, updatedAt, lastRefreshAt, lastRefreshError}` — never a token; `held` and `usable` false and the rest null when none is held; `usable: false` while held once the access token has expired and the last refresh failed |
 
 **The refresh** (`claude/ClaudeRefresher`, `claude/ClaudeTokenEndpoint`): every
 `qits.egress.claude.refresh-check` (5 m), when less than `qits.egress.claude.refresh-margin` (60 m)
@@ -171,10 +171,13 @@ Claude behaviour; else the passthrough.
   the placeholder refresh) is **503** `{"error":"no claude credential held"}`, audit reason
   `no-claude-credential`. A request with its own bearer still goes.
 
-**Intercepted only while held.** Whether a `CONNECT` to a Claude host is intercepted is decided per
-`CONNECT` from this replica's copy of the login (`ClaudeCredentials.current()`, re-read every 30 s;
-no store read per `CONNECT`) — exactly what `GET /egress/api/claude-credential` reports as `held`.
-While nothing is held a Claude host is any other host: a granted route first (none exists for these
+**Intercepted only while held and usable.** Whether a `CONNECT` to a Claude host is intercepted is
+decided per `CONNECT` from this replica's copy of the login (`ClaudeCredentials.usable()`, re-read
+every 30 s; no store read per `CONNECT`) — exactly what `GET /egress/api/claude-credential` reports
+as `held` and `usable`. A held login is **unusable** once its access token has expired AND its last
+refresh failed (a dead refresh token): it stays held (the next check retries), but interception
+would only carry a dead token, so the hosts are not intercepted for it; a successful refresh or a
+`replace` makes it usable again. While nothing usable is held a Claude host is any other host: a granted route first (none exists for these
 hosts), else the passthrough's blind splice for a principal with a project (audit
 `passthrough=true`, no `route=claude`, no `tls=intercepted`) — the client sees Anthropic's own
 certificate chain. So a container without the platform's anchor in its trust store (the

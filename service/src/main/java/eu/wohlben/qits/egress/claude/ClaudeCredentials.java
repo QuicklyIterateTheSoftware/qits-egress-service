@@ -12,6 +12,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
@@ -22,6 +23,12 @@ import org.jboss.logging.Logger;
  * at once after a store at the door and after this replica's own refresh. The refresh itself
  * ({@link ClaudeRefresher}) is checked every {@code qits.egress.claude.refresh-check} (5 m); only
  * the replica that takes the row lock calls.
+ *
+ * <p><b>Held is not always usable</b> (qits-2664): a login whose access token has expired and whose
+ * last refresh failed is held still — {@code GET /egress/api/claude-credential} says {@code held:
+ * true, usable: false} — but the Claude hosts are not intercepted for it ({@link #usable()}): a
+ * tunnel would only carry a dead token. A successful refresh or a {@code replace} clears the error
+ * and makes it usable again.
  *
  * <p>Nothing here gates readiness: with no login held, a placeholder request answers 503.
  */
@@ -34,18 +41,39 @@ public class ClaudeCredentials {
   public static final String PLACEHOLDER = "qits-egress-placeholder";
 
   /**
-   * What the proxy needs of the held login: the two tokens (swapped in, and scrubbed back out) and
-   * the scopes (the synthetic refresh answer names them).
+   * What the proxy needs of the held login: the two tokens (swapped in, and scrubbed back out), the
+   * scopes (the synthetic refresh answer names them), and the expiry and last refresh error that
+   * decide whether it is {@linkplain #usable(Instant) usable}.
    *
    * @param scopes space separated
+   * @param lastRefreshError why the last refresh failed, null after a success or a new login
    */
-  public record Held(String accessToken, String refreshToken, String scopes) {
+  public record Held(
+      String accessToken,
+      String refreshToken,
+      String scopes,
+      Instant expiresAt,
+      String lastRefreshError) {
+
+    /** Whether the Claude hosts are intercepted for this login at {@code now}. */
+    public boolean usable(Instant now) {
+      return ClaudeCredentials.usable(expiresAt, lastRefreshError, now);
+    }
 
     /** Never the tokens. */
     @Override
     public String toString() {
-      return "Held[scopes=" + scopes + "]";
+      return "Held[scopes=" + scopes + ", expiresAt=" + expiresAt + "]";
     }
+  }
+
+  /**
+   * A held login is unusable only when its access token has expired AND its last refresh failed:
+   * nothing it could still carry, nothing it could renew. An expired one not yet tried is usable —
+   * the next refresh check settles it.
+   */
+  public static boolean usable(Instant expiresAt, String lastRefreshError, Instant now) {
+    return lastRefreshError == null || expiresAt == null || expiresAt.isAfter(now);
   }
 
   @Inject Vertx vertx;
@@ -80,6 +108,8 @@ public class ClaudeCredentials {
 
   private ClaudeRefresher refresher;
 
+  private ClaudeTokenEndpoint endpoint;
+
   private final AtomicBoolean rereading = new AtomicBoolean();
 
   private final AtomicBoolean refreshing = new AtomicBoolean();
@@ -92,12 +122,8 @@ public class ClaudeCredentials {
   void build() {
     // A small client of its own, never the proxy's; TLS by the JVM trust store (quarkus.ssl.native).
     client = vertx.createHttpClient(new HttpClientOptions().setKeepAlive(false).setVerifyHost(true));
-    refresher =
-        new ClaudeRefresher(
-            store,
-            new ClaudeTokenEndpoint(client, tokenUrl, clientId, timeout.toMillis()),
-            refreshMargin,
-            Clock.systemUTC());
+    endpoint = new ClaudeTokenEndpoint(client, tokenUrl, clientId, timeout.toMillis());
+    refresher = new ClaudeRefresher(store, endpoint, refreshMargin, Clock.systemUTC());
   }
 
   /** The login this replica holds, or null. Never blocks. */
@@ -105,12 +131,41 @@ public class ClaudeCredentials {
     return current;
   }
 
+  /**
+   * Whether the Claude hosts are intercepted now: a login is held AND it is {@linkplain
+   * Held#usable(Instant) usable}. This replica's copy, never a store read. Never blocks.
+   */
+  public boolean usable() {
+    Held held = current;
+    return held != null && held.usable(Instant.now());
+  }
+
+  /** Less than this left, and a login is refreshed — by the check, and at the door before storing. */
+  public Duration refreshMargin() {
+    return refreshMargin;
+  }
+
+  /**
+   * Refresh a login that is not stored yet — a hand-over or sign-in whose access token is spent or
+   * nearly so — with the same request as the refresher (qits-2664). Stores nothing. Blocking.
+   */
+  public ClaudeTokenEndpoint.Outcome refreshUnstored(String refreshToken) {
+    return endpoint.call(refreshToken, Instant.now());
+  }
+
   /** Read the row again. Blocking. */
   public void reload() {
     current =
         store
             .held()
-            .map(held -> new Held(held.accessToken(), held.refreshToken(), held.scopes()))
+            .map(
+                held ->
+                    new Held(
+                        held.accessToken(),
+                        held.refreshToken(),
+                        held.scopes(),
+                        held.expiresAt(),
+                        held.lastRefreshError()))
             .orElse(null);
   }
 

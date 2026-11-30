@@ -1,6 +1,7 @@
 package eu.wohlben.qits.egress.api;
 
 import eu.wohlben.qits.egress.claude.ClaudeCredentials;
+import eu.wohlben.qits.egress.claude.ClaudeTokenEndpoint;
 import eu.wohlben.qits.egress.store.ClaudeCredentialStore;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.annotation.security.RolesAllowed;
@@ -13,6 +14,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -30,11 +32,20 @@ import org.jboss.logging.Logger;
  * <ul>
  *   <li>{@code PUT ?mode=adopt|replace} — {@code qits:target-runner} only, body the {@code
  *       claudeAiOauth} object. {@code adopt} stores only when nothing is held: 204, or 409 {@code
- *       {"held":true}}. {@code replace} always stores (a fresh sign-in): 204. A placeholder token,
- *       a missing token or expiry, or another mode: 400.
- *   <li>{@code GET} — the status only, NEVER a token: {@code {held, expiresAt, refreshExpiresAt,
- *       scopes, subscriptionType, rateLimitTier, source, updatedAt, lastRefreshAt,
- *       lastRefreshError}}, {@code held} false and the rest null when none is held.
+ *       {"held":true}} — decided before anything else, so a login that will not be stored is never
+ *       refreshed. {@code replace} always stores (a fresh sign-in): 204. A placeholder token, a
+ *       missing token, or another mode: 400.
+ *   <li>A body whose {@code expiresAt} is missing, past or within {@code
+ *       qits.egress.claude.refresh-margin} is <b>refreshed first</b> (the refresher's own request,
+ *       qits-2664): the rotated pair and its new expiry are stored, never the stale one; a failed
+ *       refresh is 422 {@code {"error":"login cannot be refreshed","status":<the token endpoint's
+ *       status>}} and stores nothing — a held login stays untouched. A comfortable expiry is stored
+ *       as it came, no call made.
+ *   <li>{@code GET} — the status only, NEVER a token: {@code {held, usable, expiresAt,
+ *       refreshExpiresAt, scopes, subscriptionType, rateLimitTier, source, updatedAt,
+ *       lastRefreshAt, lastRefreshError}}, {@code held} and {@code usable} false and the rest null
+ *       when none is held; {@code usable} false too while held once the access token has expired
+ *       and the last refresh failed — the Claude hosts are then not intercepted.
  * </ul>
  *
  * <p>No body this door writes ever carries a token: the refusals are fixed texts.
@@ -64,9 +75,14 @@ public class ClaudeCredentialResource {
   @APIResponse(responseCode = "204", description = "Stored")
   @APIResponse(
       responseCode = "400",
-      description = "Not adopt or replace, a token or the expiry missing, or a placeholder")
+      description = "Not adopt or replace, a token missing, or a placeholder")
   @APIResponse(responseCode = "403", description = "Not the runner")
   @APIResponse(responseCode = "409", description = "adopt, and a login is held already")
+  @APIResponse(
+      responseCode = "422",
+      description =
+          "The expiry missing, past or within the refresh margin, and the refresh failed: nothing"
+              + " stored")
   public Response put(@QueryParam("mode") String mode, ClaudeCredentialWire.ClaudeAiOauth login) {
     if (!ADOPT.equals(mode) && !REPLACE.equals(mode)) {
       return refuse(Response.Status.BAD_REQUEST, "mode is adopt or replace");
@@ -76,23 +92,50 @@ public class ClaudeCredentialResource {
       return refuse(Response.Status.BAD_REQUEST, problem);
     }
     String runner = identity.getPrincipal() == null ? "-" : identity.getPrincipal().getName();
+    // adopt never refreshes a login it will not store: the conflict is decided first.
+    if (ADOPT.equals(mode) && store.held().isPresent()) {
+      return held();
+    }
+    String accessToken = login.accessToken();
+    String refreshToken = login.refreshToken();
+    Instant expiresAt = login.expiresAt() == null ? null : Instant.ofEpochMilli(login.expiresAt());
+    String scopes = login.scopes() == null ? "" : String.join(" ", login.scopes());
+    if (spent(expiresAt, Instant.now(), credentials.refreshMargin())) {
+      // A spent (or nearly spent) login is refreshed before it is stored: the rotated pair is what
+      // is held, never the stale one, and a login that cannot be refreshed is never held at all —
+      // it would turn the Claude hosts' interception on for nothing.
+      ClaudeTokenEndpoint.Outcome outcome = credentials.refreshUnstored(refreshToken);
+      ClaudeCredentialStore.Rotation rotation = outcome.rotation();
+      if (rotation == null || !rotation.succeeded()) {
+        LOG.warnf(
+            "a claude credential (%s by %s) cannot be refreshed, nothing is stored: %s",
+            mode, runner, rotation == null ? "no answer" : rotation.error());
+        return Response.status(UNPROCESSABLE)
+            .entity(
+                new ClaudeCredentialWire.Unrefreshable("login cannot be refreshed", outcome.status()))
+            .build();
+      }
+      accessToken = rotation.accessToken();
+      refreshToken = rotation.refreshToken() == null ? refreshToken : rotation.refreshToken();
+      expiresAt = rotation.expiresAt();
+      scopes = rotation.scopes() == null ? scopes : rotation.scopes();
+      LOG.infof("a claude credential (%s by %s) was refreshed before storing", mode, runner);
+    }
     ClaudeCredentialStore.Login stored =
         new ClaudeCredentialStore.Login(
-            login.accessToken(),
-            login.refreshToken(),
-            Instant.ofEpochMilli(login.expiresAt()),
+            accessToken,
+            refreshToken,
+            expiresAt,
             login.refreshTokenExpiresAt() == null
                 ? null
                 : Instant.ofEpochMilli(login.refreshTokenExpiresAt()),
-            login.scopes() == null ? "" : String.join(" ", login.scopes()),
+            scopes,
             login.subscriptionType(),
             login.rateLimitTier(),
             (ADOPT.equals(mode) ? "hand-over " : "sign-in ") + runner);
     if (ADOPT.equals(mode)) {
       if (!store.adopt(stored)) {
-        return Response.status(Response.Status.CONFLICT)
-            .entity(new ClaudeCredentialWire.Held(true))
-            .build();
+        return held();
       }
     } else {
       store.replace(stored);
@@ -101,6 +144,25 @@ public class ClaudeCredentialResource {
     // This replica swaps it in at once; the other reads it within qits.egress.claude.reread.
     credentials.reload();
     return Response.noContent().build();
+  }
+
+  /** 422: not a status {@link Response.Status} names. */
+  static final int UNPROCESSABLE = 422;
+
+  /**
+   * Whether a login must be refreshed before it is stored: its expiry missing, past, or less than
+   * {@code margin} away — the refresher's own due rule.
+   */
+  static boolean spent(Instant expiresAt, Instant now, Duration margin) {
+    return expiresAt == null
+        || expiresAt.toEpochMilli() <= 0
+        || Duration.between(now, expiresAt).compareTo(margin) < 0;
+  }
+
+  private static Response held() {
+    return Response.status(Response.Status.CONFLICT)
+        .entity(new ClaudeCredentialWire.Held(true))
+        .build();
   }
 
   @GET
@@ -113,11 +175,13 @@ public class ClaudeCredentialResource {
     Optional<ClaudeCredentialStore.Credential> held = store.held();
     if (held.isEmpty()) {
       return new ClaudeCredentialWire.ClaudeCredentialStatus(
-          false, null, null, null, null, null, null, null, null, null);
+          false, false, null, null, null, null, null, null, null, null, null);
     }
     ClaudeCredentialStore.Credential credential = held.get();
     return new ClaudeCredentialWire.ClaudeCredentialStatus(
         true,
+        ClaudeCredentials.usable(
+            credential.expiresAt(), credential.lastRefreshError(), Instant.now()),
         credential.expiresAt(),
         credential.refreshExpiresAt(),
         scopes(credential.scopes()),
@@ -140,9 +204,6 @@ public class ClaudeCredentialResource {
     if (ClaudeCredentials.PLACEHOLDER.equals(login.accessToken().trim())
         || ClaudeCredentials.PLACEHOLDER.equals(login.refreshToken().trim())) {
       return "the placeholder is not a login";
-    }
-    if (login.expiresAt() == null || login.expiresAt() <= 0) {
-      return "expiresAt is required";
     }
     return null;
   }

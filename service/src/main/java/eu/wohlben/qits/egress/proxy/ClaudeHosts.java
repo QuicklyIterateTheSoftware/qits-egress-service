@@ -31,9 +31,10 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * <ul>
  *   <li>{@code CONNECT <host>:443} is INTERCEPTED (a leaf of ours, {@code tls=intercepted}) even
  *       without a route, after the granted routes and before the passthrough — but only while a
- *       login is held ({@link ClaudeCredentials#current()}, decided per CONNECT). With none held the
- *       host is like any other: the passthrough's blind splice, so a container without the
- *       platform's anchor in its trust store keeps working until the hand-over.
+ *       login is held and usable ({@link ClaudeCredentials#usable()}, decided per CONNECT). With
+ *       none held, or one expired whose refresh failed, the host is like any other: the
+ *       passthrough's blind splice, so a container without the platform's anchor in its trust
+ *       store keeps working until the hand-over.
  *   <li>{@code Authorization: Bearer qits-egress-placeholder} → {@code Bearer <held access token>};
  *       any other {@code Authorization} is forwarded unchanged ({@link ClaudeOutbound}).
  *   <li>{@code POST /v1/oauth/token} on {@value #TOKEN_HOST} whose JSON or form body carries {@code

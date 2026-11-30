@@ -35,12 +35,16 @@ public final class ClaudeCredentialWire {
   }
 
   /**
-   * The held login's status: {@code held} false and every other field null when none is held.
+   * The held login's status: {@code held} and {@code usable} false and every other field null when
+   * none is held.
    *
+   * @param usable whether the Claude hosts are intercepted for it: false once its access token has
+   *     expired and its last refresh failed (qits-2664)
    * @param lastRefreshError why the last refresh failed, null after a success or a new login
    */
   public record ClaudeCredentialStatus(
       boolean held,
+      boolean usable,
       Instant expiresAt,
       Instant refreshExpiresAt,
       List<String> scopes,
@@ -53,6 +57,14 @@ public final class ClaudeCredentialWire {
 
   /** {@code adopt} found a login held already. */
   public record Held(boolean held) {}
+
+  /**
+   * A hand-over or sign-in whose access token was spent or nearly so, and whose refresh failed:
+   * nothing stored (qits-2664).
+   *
+   * @param status what the token endpoint answered, null when it answered nothing
+   */
+  public record Unrefreshable(String error, Integer status) {}
 
   /** A refusal's fixed text. */
   public record ErrorBody(String error) {}

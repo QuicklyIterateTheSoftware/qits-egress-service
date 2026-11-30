@@ -24,6 +24,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       ClaudeCredentialWire.ClaudeAiOauth.class,
       ClaudeCredentialWire.ClaudeCredentialStatus.class,
       ClaudeCredentialWire.Held.class,
+      ClaudeCredentialWire.Unrefreshable.class,
       ClaudeCredentialWire.ErrorBody.class
     })
 public final class ApiWireReflection {

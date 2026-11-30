@@ -50,8 +50,23 @@ public final class ClaudeTokenEndpoint {
     this.timeoutMs = timeoutMs;
   }
 
+  /**
+   * What one call came to: the rotation (or its fixed failure) and the status the token door
+   * answered — null when it answered nothing (unreachable, timed out). Never a token in {@code
+   * toString}: {@link Rotation}'s names none.
+   */
+  public record Outcome(Rotation rotation, Integer status) {}
+
   /** Refresh with {@code refreshToken}. Blocking: never on an event loop. */
   public Rotation refresh(String refreshToken, Instant now) {
+    return call(refreshToken, now).rotation();
+  }
+
+  /**
+   * Refresh with {@code refreshToken}, keeping the status the token door answered — what the
+   * credential door's refusal names (qits-2664). Blocking: never on an event loop.
+   */
+  public Outcome call(String refreshToken, Instant now) {
     String body =
         new JsonObject()
             .put("grant_type", "refresh_token")
@@ -80,14 +95,16 @@ public final class ClaudeTokenEndpoint {
               .get(timeoutMs + 1_000, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return Rotation.failed("interrupted");
+      return new Outcome(Rotation.failed("interrupted"), null);
     } catch (TimeoutException e) {
-      return Rotation.failed("the token endpoint did not answer in time");
+      return new Outcome(Rotation.failed("the token endpoint did not answer in time"), null);
     } catch (ExecutionException e) {
-      return Rotation.failed(
-          "the token endpoint cannot be reached: " + e.getCause().getClass().getSimpleName());
+      return new Outcome(
+          Rotation.failed(
+              "the token endpoint cannot be reached: " + e.getCause().getClass().getSimpleName()),
+          null);
     }
-    return rotation(answer, now);
+    return new Outcome(rotation(answer, now), answer.status());
   }
 
   /** What the token door answered, whatever its status. */

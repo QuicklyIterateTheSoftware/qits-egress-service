@@ -30,6 +30,8 @@ components:
       properties:
         held:
           type: boolean
+        usable:
+          type: boolean
         expiresAt:
           $ref: "#/components/schemas/Instant"
         refreshExpiresAt:
@@ -129,12 +131,14 @@ paths:
         "204":
           description: Stored
         "400":
-          description: "Not adopt or replace, a token or the expiry missing, or a\
-            \ placeholder"
+          description: "Not adopt or replace, a token missing, or a placeholder"
         "403":
           description: Not the runner
         "409":
           description: "adopt, and a login is held already"
+        "422":
+          description: "The expiry missing, past or within the refresh margin, and\
+            \ the refresh failed: nothing stored"
         "401":
           description: Not Authorized
       tags:

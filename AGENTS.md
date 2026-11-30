@@ -123,14 +123,20 @@ qits-maintenance's bumps — never by hand (a first adoption is the exception: i
 - **The Claude hosts come after every granted route and before the passthrough**
   (`EgressProxy.connect`/`absolute`, `ClaudeHosts.serves`): a principal with a project, a host of
   `qits.egress.claude.hosts`, port 443 only — and a `CONNECT` is intercepted **only while a login
-  is held** (`ClaudeCredentials.current() != null`, the in-memory copy, never a store read per
-  `CONNECT`); with none held it is a blind passthrough splice, so a container without the
+  is held and usable** (`ClaudeCredentials.usable()`, the in-memory copy, never a store read per
+  `CONNECT`; unusable = access token expired AND last refresh failed, qits-2664); with none held
+  it is a blind passthrough splice, so a container without the
   platform's anchor keeps working until the hand-over. Only `Authorization: Bearer qits-egress-placeholder` is
   rewritten; any other `Authorization` and the caller's `Cookie` go on unchanged — never run
   `EgressOutbound`'s strip there. Both held tokens are scrubbed out of every answer, `Set-Cookie`
   dropped only when the held login was injected. The placeholder refresh is answered locally and
   never forwarded. A held token never reaches a door body, a log line, an error body, an audit line
   or a `toString` (`ClaudeCredentialDoorTest` sweeps every door body for both values).
+- **The door never stores a spent login** (qits-2664): a `PUT` whose `expiresAt` is missing, past or
+  within `refresh-margin` is refreshed first through `ClaudeCredentials.refreshUnstored` (the same
+  `ClaudeTokenEndpoint` request) and the rotated pair stored; a failure is 422 and stores nothing.
+  `adopt`'s 409 is decided before any refresh. That refresh runs outside the row lock: nothing is
+  held yet whose refresh token another replica could spend.
 - **One replica refreshes the Claude login**: the due check and the upstream call stay inside
   `ClaudeCredentialStore.refresh`'s transaction (`SELECT … FOR UPDATE`), never wrapped in
   `DbRetry` — a retried refresh would send a rotated-away refresh token. A failure records a fixed
@@ -230,7 +236,10 @@ mints like qits-idp (`sub`/groups copied, `act.sub` the asking client; `refuseEx
 `exchangeLife` set it), in front of `MockIdp`'s issuer and JWKS, so tokens minted with
 `MockIdp.token()` validate at the gateway. The same config source points
 `qits.egress.platform.origin` at SuiteIdp's `/platform/{label}`, the suites' platform service, which
-records what it received. SuiteIdp parses JSON with Jackson, never Vert.x' `JsonObject`: in its
+records what it received, and `qits.egress.claude.token-url` at its `/claude/v1/oauth/token`, the
+suites' Claude token endpoint (200 with `SuiteIdp.CLAUDE_ROTATED_*`, or the status
+`claudeTokenAnswer` set; `claudeTokenCalls` counts). A door test's comfortable `expiresAt` is far
+in the future, so it never drifts into the refresh margin. SuiteIdp parses JSON with Jackson, never Vert.x' `JsonObject`: in its
 class loader Vert.x' JSON factory is Quarkus' and fails to load.
 MockIdp's own stubs cannot be used from a `@QuarkusTest` (a different class loader started it);
 `SuiteIdp` crosses loaders through system properties. The gateway suite's upstream is plain http,
