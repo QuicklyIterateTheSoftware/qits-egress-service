@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@code PUT|GET /egress/api/claude-credential} (qits-2664): only the runner writes; adopt stores
- * only when nothing is held, replace always; a placeholder is no login; a spent login is refreshed
+ * only when nothing usable is held (a dead login is replaced), replace always; a placeholder is no login; a spent login is refreshed
  * before it is stored, and one that cannot be refreshed is not stored at all; the status names every
  * fact but a token — and no body any door writes carries either held token.
  */
@@ -306,6 +306,68 @@ class ClaudeCredentialDoorTest {
     assertEquals(before.expiresAt(), after.expiresAt());
     assertEquals(before.source(), after.source());
     assertEquals(before.updatedAt(), after.updatedAt());
+  }
+
+  /** A held login expired an hour ago whose refresh failed: held, not usable. */
+  private ClaudeCredentialStore.Credential holdADeadLogin() {
+    store.replace(
+        new ClaudeCredentialStore.Login(
+            ACCESS,
+            REFRESH,
+            Instant.now().minus(Duration.ofHours(1)),
+            null,
+            "user:inference",
+            "max",
+            "tier-x",
+            "hand-over t"));
+    SuiteIdp.claudeTokenAnswer(400);
+    credentials.reload();
+    credentials.refreshIfDue();
+    assertFalse(credentials.usable(), "held, but dead");
+    return store.held().orElseThrow();
+  }
+
+  @Test
+  void adoptReplacesAHeldLoginThatCannotBeUsed() throws Exception {
+    holdADeadLogin();
+    SuiteIdp.claudeTokenAnswer(200);
+    int calls = SuiteIdp.claudeTokenCalls();
+    put(ProviderStates.RUNNER_BEARER, "adopt", login("sk-live-access", "sk-live-refresh"))
+        .then()
+        .statusCode(204);
+    assertEquals(calls, SuiteIdp.claudeTokenCalls(), "a comfortable hand-over, no call");
+    ClaudeCredentialStore.Credential held = store.held().orElseThrow();
+    assertEquals("sk-live-access", held.accessToken());
+    assertEquals("sk-live-refresh", held.refreshToken());
+    assertEquals("hand-over " + ProviderStates.RUNNER, held.source());
+    assertNull(held.lastRefreshError());
+    assertTrue(credentials.usable());
+    get(ContractCallers.caller("agent", "qits:agent"))
+        .then()
+        .statusCode(200)
+        .body("held", equalTo(true))
+        .body("usable", equalTo(true));
+  }
+
+  @Test
+  void anExpiredAdoptOverADeadLoginThatCannotBeRefreshedLeavesItUntouched() throws Exception {
+    ClaudeCredentialStore.Credential before = holdADeadLogin();
+    put(
+            ProviderStates.RUNNER_BEARER,
+            "adopt",
+            login("sk-other-access", "sk-other-refresh", ago(Duration.ofDays(30))))
+        .then()
+        .statusCode(422)
+        .body("error", equalTo("login cannot be refreshed"))
+        .body("status", equalTo(400));
+    assertEquals("sk-other-refresh", SuiteIdp.claudeTokenLastRefresh(), "the hand-over was tried");
+    ClaudeCredentialStore.Credential after = store.held().orElseThrow();
+    assertEquals(ACCESS, after.accessToken());
+    assertEquals(REFRESH, after.refreshToken());
+    assertEquals(before.expiresAt(), after.expiresAt());
+    assertEquals(before.updatedAt(), after.updatedAt());
+    assertEquals(before.lastRefreshError(), after.lastRefreshError());
+    assertFalse(credentials.usable());
   }
 
   // --- usable ------------------------------------------------------------------------------------
