@@ -47,7 +47,7 @@
         <!-- The datasource resilience pair (PatientPgDriver/DbRetry, and the rule that checks the
              block). They move together: the rule names the driver as a string. -->
         <qits.db-core.version>2026.1107.191249</qits.db-core.version>
-        <qits.arch-rules.version>2026.1113.14706</qits.arch-rules.version>
+        <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
         <!-- Machine identity: the rollout gate every sibling shares. At least 2026.1125.60148, the
              first release carrying MachineIdentity.actor, which the caller identity of the proxy
              (qits-2620) reads. -->
@@ -68,7 +68,7 @@
              documentation under service/target/userstories/, which the java-service release recipe
              publishes as @userflows/qits-egress. -->
         <qits.userflows.version>2026.1106.205</qits.userflows.version>
-        <qits.service-mock.version>2026.1106.507</qits.service-mock.version>
+        <qits.service-mock.version>2026.1130.221817</qits.service-mock.version>
         <!-- The consumer pact against qits-idp-service (test scope): the shared golden-master reader
              and what the provider answers in each provider state. -->
         <qits.pact-consumer.version>2026.1106.507</qits.pact-consumer.version>
