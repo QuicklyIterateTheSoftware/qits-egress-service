@@ -1,6 +1,7 @@
 package eu.wohlben.qits.egress.proxy;
 
 import eu.wohlben.qits.egress.grants.GrantRoute;
+import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
@@ -8,8 +9,10 @@ import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.NetClient;
 import io.vertx.core.net.NetClientOptions;
+import io.vertx.core.net.NetSocket;
 import io.vertx.core.net.SocketAddress;
 import java.util.Locale;
+import java.util.function.Consumer;
 import org.jboss.logging.Logger;
 
 /**
@@ -144,23 +147,15 @@ final class ConnectTunnel {
               audit.upstreamAnswered();
               outbound.pause();
               exchange.splice();
-              request.resume();
-              request.response().setStatusMessage("Connection Established");
-              request
-                  .toNetSocket()
-                  .onFailure(
-                      failure -> {
-                        interception.release(localPort, tunnel);
-                        outbound.close();
-                        exchange.settle();
-                        LOG.errorf(failure, "could not take over the caller's connection for a tunnel to %s", tunnel.authority());
-                      })
-                  .onSuccess(
-                      inbound -> {
-                        WebSocketSplice.splice(
-                            inbound, outbound, exchange, () -> interception.release(localPort, tunnel));
-                        outbound.resume();
-                      });
+              takeOver(
+                  request,
+                  outbound,
+                  () -> interception.release(localPort, tunnel),
+                  exchange,
+                  "a tunnel to " + tunnel.authority(),
+                  inbound ->
+                      WebSocketSplice.splice(
+                          inbound, outbound, exchange, () -> interception.release(localPort, tunnel)));
             });
   }
 
@@ -194,21 +189,82 @@ final class ConnectTunnel {
               audit.upstreamAnswered();
               outbound.pause();
               exchange.splice();
-              request.resume();
-              request.response().setStatusMessage("Connection Established");
-              request
-                  .toNetSocket()
-                  .onFailure(
-                      failure -> {
-                        outbound.close();
-                        exchange.settle();
-                        LOG.errorf(failure, "could not take over the caller's connection for a passthrough tunnel to %s", authority);
-                      })
-                  .onSuccess(
-                      inbound -> {
-                        WebSocketSplice.splice(inbound, outbound, exchange);
-                        outbound.resume();
-                      });
+              takeOver(
+                  request,
+                  outbound,
+                  () -> {},
+                  exchange,
+                  "a passthrough tunnel to " + authority,
+                  inbound -> WebSocketSplice.splice(inbound, outbound, exchange));
+            });
+  }
+
+  /**
+   * Answer {@code 200 Connection Established} and take the caller's connection over, the dial to
+   * {@code outbound} done and the exchange spliced; {@code splice} then joins the two sockets.
+   *
+   * <p><b>The caller may be gone by now</b> (qits-3169): the dial takes a while, and a caller that
+   * hangs up meanwhile has its connection torn down under the request — Vert.x removes the {@code
+   * httpDecoder} from the pipeline, and {@code toNetSocket()} then THROWS ({@code
+   * NoSuchElementException: httpDecoder}, from {@code Http1xServerConnection.netSocket}) instead of
+   * failing its future. Uncaught, that skipped every cleanup: the outbound socket stayed open, the
+   * exchange unsettled, an intercepted tunnel's {@link Interception} entry registered for good. So
+   * the response's {@code closed()} — set by the connection's close, before the pipeline goes — is
+   * asked first, a throw is caught all the same, and every way the takeover ends short of a splice
+   * runs the one {@code abandon}: {@code release}, then the outbound closed and the exchange
+   * settled ({@link InFlight.Exchange#settle} is idempotent and ends a spliced exchange too). A
+   * hang-up is the caller's business, logged at DEBUG; only a takeover that fails on a live
+   * connection is an ERROR.
+   *
+   * @param release what the tunnel holds beyond its socket and exchange: run once, first, when the
+   *     takeover is abandoned
+   * @param what the tunnel, for the log
+   */
+  private static void takeOver(
+      HttpServerRequest request,
+      NetSocket outbound,
+      Runnable release,
+      InFlight.Exchange exchange,
+      String what,
+      Consumer<NetSocket> splice) {
+    Runnable abandon =
+        () -> {
+          release.run();
+          outbound.close();
+          exchange.settle();
+        };
+    HttpServerResponse response = request.response();
+    if (response.closed()) {
+      abandon.run();
+      LOG.debugf("the caller hung up while %s was dialled", what);
+      return;
+    }
+    request.resume();
+    response.setStatusMessage("Connection Established");
+    Future<NetSocket> takenOver;
+    try {
+      takenOver = request.toNetSocket();
+    } catch (RuntimeException gone) {
+      // Only a connection torn down under the request throws here: a hang-up the close has not
+      // reported yet.
+      abandon.run();
+      LOG.debugf("the caller hung up while %s was dialled: %s", what, gone.toString());
+      return;
+    }
+    takenOver
+        .onFailure(
+            failure -> {
+              abandon.run();
+              if (response.closed()) {
+                LOG.debugf("the caller hung up while %s was taken over: %s", what, failure.toString());
+              } else {
+                LOG.errorf(failure, "could not take over the caller's connection for %s", what);
+              }
+            })
+        .onSuccess(
+            inbound -> {
+              splice.accept(inbound);
+              outbound.resume();
             });
   }
 }
