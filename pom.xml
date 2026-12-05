@@ -71,7 +71,7 @@
         <qits.service-mock.version>2026.1130.221817</qits.service-mock.version>
         <!-- The consumer pact against qits-idp-service (test scope): the shared golden-master reader
              and what the provider answers in each provider state. -->
-        <qits.pact-consumer.version>2026.1106.507</qits.pact-consumer.version>
+        <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
         <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
         <!-- The consumer pact against qits-certificates-service (test scope): its `leaf issued`
              state, what tls/LeafDoor asks for a per-host leaf (qits-2643). A first adoption, pinned
