@@ -67,7 +67,7 @@
              the edge ran in front of this service. Off until `tls: wildcard` hands over the
              certificate; the library decides that at run time. A first adoption, pinned by hand;
              maintenance's bumps move it from here on. -->
-        <qits.ingress-core.version>2026.1207.121659</qits.ingress-core.version>
+        <qits.ingress-core.version>2026.1207.130104</qits.ingress-core.version>
         <!-- The user-story framework and the recording service mocks (test scope): the userflow
              catalogue (stories/**IT) boots the PACKAGED service against idp.MockIdp and emits its
              documentation under service/target/userstories/, which the java-service release recipe
@@ -86,7 +86,7 @@
              golden masters, the body of `PUT /egress/api/grant-table`, bound and indexed by
              contracts/consumer/DeploymentsGrantTableTest (qits-2660: the project-route state). A
              first adoption, pinned by hand; maintenance's bumps move it from here on. -->
-        <qits.deployments-golden-masters.version>2026.1207.71513</qits.deployments-golden-masters.version>
+        <qits.deployments-golden-masters.version>2026.1207.132712</qits.deployments-golden-masters.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <!-- Real PostgreSQL binaries as a maven dependency, spawned by the suite: a clone tests
              green with NO DOCKER, so no Testcontainers and no dev services. -->
