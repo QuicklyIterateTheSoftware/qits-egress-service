@@ -81,7 +81,7 @@
              golden masters, the body of `PUT /egress/api/grant-table`, bound and indexed by
              contracts/consumer/DeploymentsGrantTableTest (qits-2660: the project-route state). A
              first adoption, pinned by hand; maintenance's bumps move it from here on. -->
-        <qits.deployments-golden-masters.version>2026.1206.234738</qits.deployments-golden-masters.version>
+        <qits.deployments-golden-masters.version>2026.1207.24209</qits.deployments-golden-masters.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <!-- Real PostgreSQL binaries as a maven dependency, spawned by the suite: a clone tests
              green with NO DOCKER, so no Testcontainers and no dev services. -->
