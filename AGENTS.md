@@ -77,6 +77,11 @@ qits-maintenance's bumps — never by hand (a first adoption is the exception: i
   over it is judged on 8081 like any other. Never serve or decide a proxied request on 8080. The third, the interception listener (`qits.egress.tls.port`, 8443), is bound to
   `127.0.0.1` and reached only by the proxy's own tunnels: never bind it anywhere else, and never
   serve a request on it whose tunnel entry is missing.
+- **qits-ingress-core gates the management listener only** (qits-3260): with `tls: wildcard` it adds
+  443 and the gate to Quarkus' router (8080 and 443). Never register a proxy route on that router, and
+  never let the library's gate decide a proxied request: 8081 and 8082 keep `CallerIdentity`. A new
+  8080 API without `@RolesAllowed` is held by the gate; if it must be anonymous, list it in
+  `qits.ingress.anonymous-paths` (README, "Direct ingress").
 - **8082 is 8081 over TLS, nothing more** (qits-2759): the same `EgressProxy.handle`, never a
   second route match or check. A header bearer always wins; only a request with none is its
   connection's client certificate (`ClientCertificates`, once per TLS session). Client trust is the

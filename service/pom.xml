@@ -96,6 +96,14 @@
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-telemetry-core</artifactId>
         </dependency>
+        <dependency>
+            <!-- Direct ingress (qits-3260): TLS on 443, the credential normaliser, the gate, CORS and
+                 the X-Qits-* strip on the management listener (8080 and 443). Adding it changes
+                 nothing; it turns on at run time when the deployer hands over the certificate. The
+                 proxy listeners (8081, 8082) are Vert.x servers of their own and never see it. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-ingress-core</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>io.quarkus</groupId>

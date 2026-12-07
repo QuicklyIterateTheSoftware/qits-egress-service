@@ -52,6 +52,10 @@ import org.junit.jupiter.api.Test;
  * {@link #EXCHANGE_PERSON}, {@link #EXCHANGE_COMMISSIONED}, {@link #EXCHANGE_NOT_ACTOR} and {@link
  * #EXCHANGE_CHAINED}, run by {@code IdpTokenExchangePactTest}.
  *
+ * <p>The gate on the management listener (qits-ingress-core, qits-3260, only with {@code tls:
+ * wildcard}): {@link #GATE_GRANT}, {@link #GATE_INTROSPECT} and {@link #GATE_INTROSPECT_REFUSED},
+ * run by {@code IngressIdpPactTest}.
+ *
  * <p><b>The exchange rows name their subject token by provider state.</b> idp's exchange states
  * mint a fresh subject token per verification (a JWT, a {@code qits_tok_}), recorded frozen to
  * zeros, and the token travels in a FORM body, which the pact library inlines verbatim. So {@link
@@ -153,6 +157,36 @@ class IdpPactTest {
       GoldenInteraction.of(PLATFORM_CALLER, EXCHANGING_AN_EXCHANGED_TOKEN, "issueToken")
           .header("Authorization", "{authorization}");
 
+  /**
+   * The gate's calls (qits-ingress-core, qits-3260), made only with {@code tls: wildcard}, run by
+   * {@code IngressIdpPactTest} through the library's own {@code IdpCalls}. A caller's Basic client
+   * id and secret is relayed verbatim to {@code POST /idp/token}, with no audience.
+   */
+  static final GoldenInteraction GATE_GRANT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a Basic client id and secret)"),
+              "a service client with the system role",
+              "issueToken")
+          .header("Authorization", "{authorization}")
+          .consumes("access_token");
+
+  /** A {@code qits_tok_} value on the management listener, asked about with this service's client. */
+  static final GoldenInteraction GATE_INTROSPECT =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a qits_tok_ value)"),
+              A_COMMISSIONED_TOKEN,
+              "introspectToken")
+          .header("Authorization", "{authorization}")
+          .consumes("accessToken", "expiresIn");
+
+  /** idp's refusal of a deleted token at the gate: only the status is read. */
+  static final GoldenInteraction GATE_INTROSPECT_REFUSED =
+      GoldenInteraction.of(
+              Trigger.of("call", "call", "qits-ingress-core's gate (a deleted qits_tok_ value)"),
+              A_COMMISSIONED_TOKEN_THAT_WAS_DELETED,
+              "introspectToken")
+          .header("Authorization", "{authorization}");
+
   /** The rows whose request body carries the state's fresh {@code subjectToken}. */
   static final Set<String> EXCHANGE_STATES =
       Set.of(
@@ -173,7 +207,10 @@ class IdpPactTest {
           EXCHANGE_PERSON,
           EXCHANGE_COMMISSIONED,
           EXCHANGE_NOT_ACTOR,
-          EXCHANGE_CHAINED);
+          EXCHANGE_CHAINED,
+          GATE_GRANT,
+          GATE_INTROSPECT,
+          GATE_INTROSPECT_REFUSED);
 
   private static final ObjectMapper JSON = new ObjectMapper();
 

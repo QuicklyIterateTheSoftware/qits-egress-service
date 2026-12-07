@@ -30,6 +30,7 @@ The application is `qits-egress`, image `qits/qits-egress`, two replicas.
 | 8081 | Vert.x server (HTTP/1.1, no h2c), the **proxy**: gateway form `/<route>/<rest>` (qits-2620), streams, WebSockets, scrubbing and the drain (qits-2621), absolute-form `HTTP(S)_PROXY` requests and `CONNECT` (qits-2622) | `http://${QITS_ENVIRONMENT}-qits-egress:8081`, the wire alias on qits-private only; no edge routes it |
 | 8082 | Vert.x server, TLS (JDK engine, HTTP/1.1), the **TLS proxy** (qits-2759): the same handler as 8081, every form; its server certificate is this service's workload certificate, and a client certificate is the caller's identity when no bearer is sent. Opens once a workload certificate is held | `https://${QITS_ENVIRONMENT}-qits-egress:8082` (`HTTPS_PROXY=https://…:8082` too), the wire alias on qits-private only: the edges' Hetzner DNS and ACME calls (qits-2784) |
 | 8443 | Vert.x server, TLS, bound to **127.0.0.1 only**: the **interception** listener, where a granted `CONNECT`'s TLS ends (qits-2644) | only by the proxy's own tunnels; nothing outside the process' network namespace |
+| 443 | The **management** listener's routes over TLS, only with `tls: wildcard` (qits-3260, see "Direct ingress") | nothing yet: the edge still owns `egress.qits.<domain>` and proxies to 8080. After the cutover (`ingress: direct`), `https://egress.qits.<domain>/egress` resolves to this service |
 
 ## The grant table is pushed, not pulled
 
@@ -574,13 +575,53 @@ public addresses of outside hosts (never a private one, never a platform name), 
 refresh at `platform.claude.com/v1/oauth/token`). A new call to a platform service still needs its pact row and
 an entry in `OutboundCallGuardTest`, whichever network the service is on.
 
+## Direct ingress (qits-3260)
+
+The private edge goes (qits-3261), so this service does itself what the edge did for the
+**management** listener, with `qits-ingress-core`. The proxy listeners 8081 and 8082, and the
+loopback 8443, are Vert.x servers of their own: the library never sees them, and their caller check
+(`identity/CallerIdentity`, `qits_tok_` introspection included) stays exactly as it is.
+
+| `deployments.yml` | What happens |
+| --- | --- |
+| no `tls` key | As behind the edge: plain HTTP on 8080, no gate. The edge does TLS, credentials and CORS. |
+| `tls: wildcard` (this release) | The deployer hands over the platform certificate and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. qits-ingress-core's `DirectIngress` then turns on, at run time: TLS on 443 (a renewal redeploys the service, one task at a time: `certificate_reload: restart`, since a swarm secret never changes in a running task), the gate on 443 and 8080, CORS for pages under the domain, and 421 for a TLS request to a name not in `QITS_SERVED_HOSTS`. The edge still owns the name and still proxies to 8080 with a bearer, which the gate accepts. |
+| `tls: wildcard` and `ingress: direct` | The cutover, a later release: qits-dns points the name at the service. Nothing changes inside the service. |
+
+**What the gate accepts** (the same as the edge): `Bearer <JWT>` with audience `qits-platform`,
+`Bearer qits_tok_…` or `Basic <any>:qits_tok_…` (introspected at idp with this service's own idp
+client), `Basic oauth2:<JWT>`, and `Basic <client id>:<secret>` (spent at idp as a
+`client_credentials` grant). It hands the API `Authorization: Bearer <JWT>`, as the edge did, so the
+forward (`GET /egress/api/forward`) and the `@RolesAllowed` APIs see what they saw behind the edge.
+Without a credential only `/egress/q/health/*` answers, which the deployer's probe on
+`localhost:8080` needs. A refusal is 401 with `WWW-Authenticate: Bearer realm="<host>"`, then
+`Basic realm="<host>"`. If idp cannot be reached, the answer is 503, not 401.
+
+**This service declares no part of its own.** No anonymous path: every API on 8080 takes a bearer,
+and the forward checks its own. No docker realm and no session gate: no registry client and no page
+is served here. The shutdown delay stays 10 s (`quarkus.shutdown.delay`, which wins over the 5 s the
+library would set), because the proxy drain needs it.
+
+**Settings that turn parts off without a release** (`qits deployments settings set`, applied on the
+next deploy): `QITS_INGRESS_TLS_ENABLED=false` turns off all of direct ingress even with the
+certificate handed over; `QITS_INGRESS_AUTH_ENABLED=false` turns off the gate;
+`QITS_INGRESS_CORS_ENABLED=false` turns off CORS.
+
+**Port 443 as uid 1001.** Docker sets `net.ipv4.ip_unprivileged_port_start=0` in every container
+with its own network namespace, swarm tasks included, so the image needs no capability.
+
+**Tests.** `ingress/DirectIngressTest` hands the deployer's variables over at run time
+(`DirectIngressResource`) and checks the gate against `MockIdp`; `ingress/EdgeModeTest` checks that
+without them nothing is on. `contracts/consumer/IngressIdpPactTest` makes the gate's three idp rows
+with the library's own `IdpCalls`.
+
 ## Deployment
 
 `.config/qits/deployments.yml`: `host: egress`, `routes: /egress`, `health_path:
 /egress/q/health/ready`, `resources: postgresql:db:qits_egress, idp:client`, `replicas: 2`,
 `stop_grace_period: 6m`, `exposure: private` (qits-2745: the private edges only; `qits_egress` moved to
 the private Postgres with its first deploy). With `replicas:` there is no `publishes:` and no
-stop-first.
+stop-first. `tls: wildcard` and `certificate_reload: restart` (qits-3260): see "Direct ingress".
 
 Shutdown, on SIGTERM:
 

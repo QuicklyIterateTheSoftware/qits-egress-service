@@ -87,7 +87,10 @@ RUN chmod +x /work/qits-egress
 
 # Nothing to own: every durable fact (the grant table) is a row in the database. 8080 is the
 # management listener behind the public edge; 8081 the proxy (qits-2620), on the wire alias only; 8082 the same proxy over TLS (qits-2759).
-EXPOSE 8080 8081 8082
+# 443 serves the management listener's routes over TLS, only with `tls: wildcard` (qits-3260). uid
+# 1001 can bind it: Docker sets net.ipv4.ip_unprivileged_port_start=0 in the container's network
+# namespace.
+EXPOSE 8080 8081 8082 443
 USER 1001
 
 # Quarkus binds 127.0.0.1 outside dev mode, which inside a container means nothing can reach it.
