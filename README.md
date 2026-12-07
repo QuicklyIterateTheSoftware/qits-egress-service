@@ -613,7 +613,26 @@ with its own network namespace, swarm tasks included, so the image needs no capa
 **Tests.** `ingress/DirectIngressTest` hands the deployer's variables over at run time
 (`DirectIngressResource`) and checks the gate against `MockIdp`; `ingress/EdgeModeTest` checks that
 without them nothing is on. `contracts/consumer/IngressIdpPactTest` makes the gate's three idp rows
-with the library's own `IdpCalls`.
+with the library's own `IdpCalls`. `proxy/ForwardThroughGateTest` opens the forward through the
+gate on 443 and 8080 with each credential a caller sends (the edge's `Bearer <JWT>`, a service's
+`qits:system` JWT, `qits_tok_` as Bearer and as Basic) and carries bytes both ways. There the gate
+and the forward ask one idp (`SharedIdpProfile`, the suites' `SuiteIdp`), so the token the gate
+accepts is the token the forward judges.
+
+**The forward's callers.** Only `qits egress forward` (platform-access CLI, `EgressForward`), which
+every agent and workspace container starts from `/etc/qits/init.d/50-egress.sh`. It dials
+`wss://egress.qits.<QITS_DOMAIN>/egress/api/forward` (the edge's name; `QITS_EGRESS_URL` or `--url`
+override it) with `Authorization: Bearer <QITS_TOKEN or the session's bearer>`. Through the edge
+the service sees `Bearer <JWT>`; after the cutover it sees the caller's own token, which the gate
+turns into the same JWT.
+
+**A certificate redeploy and open forwards.** The deployer rolls the two tasks one at a time,
+start-first (`--update-parallelism 1`). The old task serves on through the 10 s shutdown delay;
+then an open forward counts as a request in flight, and Quarkus' drain and the proxy drain wait for
+it, each up to `quarkus.shutdown.timeout` (5 min). Swarm kills the task when `stop_grace_period: 6m`
+ends, so a forward open longer than about 6 min after the redeploy starts is cut. The CLI opens a
+new WebSocket for the next connection; the tool sees one closed connection. This was so before
+qits-3260 on every release; `certificate_reload: restart` adds one redeploy per certificate.
 
 ## Deployment
 

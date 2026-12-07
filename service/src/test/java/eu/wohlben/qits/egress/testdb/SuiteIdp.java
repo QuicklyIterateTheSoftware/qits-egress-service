@@ -23,6 +23,10 @@ import java.util.Map;
  * whatever a test sets, and an exchange mints a JWT whose {@code sub} and {@code groups} are the
  * subject's and whose {@code act.sub} is the asking client, as qits-idp does (qits-2613).
  *
+ * <p><b>And the key set</b>, relayed from MockIdp at the discovery's {@code jwks_uri} path, so the
+ * ingress gate, which reads that path on the address it dials, checks the same keys as the forward
+ * API's own caller check: one idp for both, as live (qits-3260).
+ *
  * <p><b>And the suites' platform service</b>: {@code /platform/<label>/…} on the same server is
  * where a platform route goes in the suites ({@link #platformOrigin}, the value of {@code
  * qits.egress.platform.origin}); it answers 200 and records what it received.
@@ -94,6 +98,17 @@ public final class SuiteIdp {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(
             "/idp/.well-known/openid-configuration", exchange -> answer(exchange, 200, discovery));
+        // The key set on this server's own origin as well, at the path the discovery names: the
+        // ingress gate (qits-3260) reads jwks_uri's path on the address it dials, as it does live.
+        String jwks = idp.baseUrl() + "/jwks";
+        server.createContext(
+            java.net.URI.create(jwks).getPath(),
+            exchange -> {
+              exchange.getRequestBody().readAllBytes();
+              try (java.io.InputStream keys = java.net.URI.create(jwks).toURL().openStream()) {
+                answer(exchange, 200, new String(keys.readAllBytes(), StandardCharsets.UTF_8));
+              }
+            });
         server.createContext(
             "/idp/api/tokens/introspect",
             exchange -> {
