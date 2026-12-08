@@ -23,7 +23,7 @@
          ranges: qits-maintenance bumps each one. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-egress</artifactId>
-    <version>2026.1208.105738</version>
+    <version>2026.1208.143334</version>
     <packaging>pom</packaging>
     <name>qits-egress</name>
 
