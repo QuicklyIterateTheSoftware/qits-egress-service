@@ -51,15 +51,15 @@
         <!-- Machine identity: the rollout gate every sibling shares. At least 2026.1125.60148, the
              first release carrying MachineIdentity.actor, which the caller identity of the proxy
              (qits-2620) reads. -->
-        <qits.auth-core.version>2026.1129.90331</qits.auth-core.version>
+        <qits.auth-core.version>2026.1208.172458</qits.auth-core.version>
         <!-- Caller stamping on inbound and outbound HTTP. -->
-        <qits.http-core.version>2026.1129.90331</qits.http-core.version>
+        <qits.http-core.version>2026.1208.172458</qits.http-core.version>
         <!-- The platform trust and this service's own workload certificate (epic qits-2626,
              qits-2759): PlatformTrust.anchorsOnly() is the 8082 listener's client trust, and
              WorkloadCertificate its server certificate. FIRST ADOPTION, pinned by hand at the
              release that carries WorkloadCertificate (qits-2758); maintenance's bumps move it from
              here on, with auth-core and http-core, which it must match. -->
-        <qits.trust-core.version>2026.1129.90331</qits.trust-core.version>
+        <qits.trust-core.version>2026.1208.172458</qits.trust-core.version>
         <!-- OTLP export to qits-observability through the edge, with the `qits` client's bearer:
              the audit lines reach `qits observe` this way. -->
         <qits.telemetry-core.version>2026.1106.507</qits.telemetry-core.version>
@@ -77,7 +77,7 @@
         <!-- The consumer pact against qits-idp-service (test scope): the shared golden-master reader
              and what the provider answers in each provider state. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
-        <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
+        <qits.idp-golden-masters.version>2026.1208.153828</qits.idp-golden-masters.version>
         <!-- The consumer pact against qits-certificates-service (test scope): its `leaf issued`
              state, what tls/LeafDoor asks for a per-host leaf (qits-2643). A first adoption, pinned
              by hand; maintenance's bumps move it from here on. -->
