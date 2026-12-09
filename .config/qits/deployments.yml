@@ -71,9 +71,10 @@ exposure: private
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false to keep the certificate and turn
 # the service's own TLS and checks off.
 #
-# certificate_reload: restart, because a swarm secret never changes inside a running task: the
-# deployer redeploys the service (start-first, one task at a time) with the new certificate when one
-# is issued for its name or the one it holds expires.
+# certificate_reload: memory (qits-3258): the service starts from the deployer's files, then
+# qits-certificates-client fetches each new certificate from qits-certificates and serves it from the
+# next handshake on, so the deployer does not redeploy it for a new certificate. Back to a redeploy
+# per certificate: set `restart` and release.
 #
 # The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
 # this service's VIP. It needs these lines.
@@ -82,4 +83,4 @@ tls: wildcard
 # network, through the WireGuard gateway or from the overlay. The edges no longer serve the name.
 # Back to the edge: remove this line and release.
 ingress: direct
-certificate_reload: restart
+certificate_reload: memory

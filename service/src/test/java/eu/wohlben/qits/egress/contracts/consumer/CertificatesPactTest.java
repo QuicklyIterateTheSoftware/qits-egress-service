@@ -1,8 +1,12 @@
 package eu.wohlben.qits.egress.contracts.consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import eu.wohlben.qits.certificates.client.CertificatesApi;
+import eu.wohlben.qits.certificates.client.CertificatesApi.Reply;
 import eu.wohlben.qits.egress.tls.LeafDoor;
 import eu.wohlben.qits.egress.tls.TlsSelfCheck;
 import eu.wohlben.qits.pact.consumer.ConsumerPact;
@@ -11,10 +15,13 @@ import eu.wohlben.qits.pact.consumer.GoldenMasters;
 import eu.wohlben.qits.pact.consumer.Trigger;
 import io.vertx.core.Vertx;
 import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -31,6 +38,10 @@ import org.junit.jupiter.api.Test;
  * self-check (qits-2644). That call carries the egress' own bearer for the edge in front of the door;
  * the provider's door is {@code @PermitAll}, so the row binds no {@code Authorization} and the
  * header rides along unrecorded.
+ *
+ * <p>And, for the service's own TLS listener (qits-3258), API A1 {@code getPublicCertificate}: the
+ * public certificate with its key, asked by qits-certificates-client's holder with this service's
+ * {@code qits:system} bearer. The rows run the library's own {@link CertificatesApi#get}.
  *
  * <p>The row is driven through the real {@link LeafDoor#post} with the state's own CSR — the one the
  * provider recorded, since a CSR this process builds carries a fresh key and a fresh signature —
@@ -58,8 +69,98 @@ class CertificatesPactTest {
           .consumes("version", "anchors[].subject", "anchors[].sha256")
           .anyLength("anchors");
 
+  /** qits-certificates-client's holder, for the service's own TLS listener (qits-3258), A1. */
+  static final Trigger LOOP = Trigger.schedule("qits-certificates-client (PublicCertificateHolder)");
+
+  static final String[] READ = {"kind", "serial", "certificate", "chain", "key", "temporary", "staging"};
+
+  static final GoldenInteraction HELD =
+      GoldenInteraction.of(LOOP, "a public certificate is held", "getPublicCertificate")
+          .header("Authorization", "{authorization}")
+          .consumes(READ);
+
+  static final GoldenInteraction TEMPORARY =
+      GoldenInteraction.of(LOOP, "a temporary public certificate is held", "getPublicCertificate")
+          .header("Authorization", "{authorization}")
+          .consumes(READ);
+
+  static final GoldenInteraction CURRENT =
+      GoldenInteraction.of(LOOP, "a holder of the current public certificate", "getPublicCertificate")
+          .header("Authorization", "{authorization}")
+          .header("If-None-Match", "\"{serial}\"");
+
+  static final GoldenInteraction NONE =
+      GoldenInteraction.of(LOOP, "no public certificate yet", "getPublicCertificate")
+          .header("Authorization", "{authorization}");
+
   static final ConsumerPact PACT =
-      ConsumerPact.of(IdpPactTest.CONSUMER, CERTIFICATES, LEAF_ISSUED, ANCHORS_READ);
+      ConsumerPact.of(
+          IdpPactTest.CONSUMER,
+          CERTIFICATES,
+          LEAF_ISSUED,
+          ANCHORS_READ,
+          HELD,
+          TEMPORARY,
+          CURRENT,
+          NONE);
+
+  /** A1 as the library's holder asks it: its own {@link CertificatesApi#get}. */
+  private static Reply get(String base, GoldenInteraction row, String ifNoneMatch) throws Exception {
+    String authorization = CERTIFICATES.params(row.state()).get("authorization");
+    String bearer = authorization.substring("Bearer ".length());
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      return CertificatesApi.get(
+          client, URI.create(base + CertificatesApi.PATH), bearer, ifNoneMatch, Duration.ofSeconds(5));
+    }
+  }
+
+  @Test
+  void aHeldCertificateIsReadWithItsKey() {
+    PACT.run(
+        HELD,
+        (url, recorded) -> {
+          JsonNode body = CERTIFICATES.json(HELD.state(), HELD.operationId());
+          Reply reply = get(url, HELD, null);
+          assertEquals(200, reply.status());
+          assertEquals(body.path("serial").asText(), reply.answer().serial());
+          assertEquals(body.path("key").asText(), reply.answer().key());
+          assertEquals(false, reply.answer().temporary());
+        });
+  }
+
+  @Test
+  void aTemporaryCertificateSaysSo() {
+    PACT.run(
+        TEMPORARY,
+        (url, recorded) -> {
+          Reply reply = get(url, TEMPORARY, null);
+          assertEquals(200, reply.status());
+          assertEquals(true, reply.answer().temporary());
+        });
+  }
+
+  @Test
+  void theHeldSerialIsAskedWithIfNoneMatch() {
+    PACT.run(
+        CURRENT,
+        (url, recorded) -> {
+          String serial = CERTIFICATES.params(CURRENT.state()).get("serial");
+          Reply reply = get(url, CURRENT, "\"" + serial + "\"");
+          assertEquals(304, reply.status());
+          assertNull(reply.answer());
+        });
+  }
+
+  @Test
+  void noCertificateYetIs503() {
+    PACT.run(
+        NONE,
+        (url, recorded) -> {
+          Reply reply = get(url, NONE, null);
+          assertEquals(503, reply.status());
+          assertNull(reply.answer());
+        });
+  }
 
   @Test
   void aCsrIsAnsweredWithTheLeafAndItsChain() {

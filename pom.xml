@@ -68,6 +68,9 @@
              certificate; the library decides that at run time. A first adoption, pinned by hand;
              maintenance's bumps move it from here on. -->
         <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
+        <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
+             from qits-certificates and served per handshake, so a new one needs no restart. -->
+        <qits.certificates-client.version>2026.1209.51912</qits.certificates-client.version>
         <!-- The user-story framework and the recording service mocks (test scope): the userflow
              catalogue (stories/**IT) boots the PACKAGED service against idp.MockIdp and emits its
              documentation under service/target/userstories/, which the java-service release recipe
@@ -184,6 +187,11 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-ingress-core</artifactId>
                 <version>${qits.ingress-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-certificates-client</artifactId>
+                <version>${qits.certificates-client.version}</version>
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>
