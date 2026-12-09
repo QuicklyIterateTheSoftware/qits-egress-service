@@ -164,7 +164,8 @@ public class ForwardDoor {
 
   /**
    * Both directions with back-pressure: each data frame's bytes to the listener, the listener's
-   * bytes back as binary messages. A close or failure on either side closes the other; {@code
+   * bytes back as binary messages, each direction holding at most {@link BoundedPump#IN_FLIGHT}
+   * written and not yet sent. A close or failure on either side closes the other; {@code
    * onClose} runs once.
    */
   static void splice(ServerWebSocket socket, NetSocket listener, Runnable onClose) {
@@ -175,22 +176,10 @@ public class ForwardDoor {
             onClose.run();
           }
         };
-    socket.handler(
-        data -> {
-          listener.write(data);
-          if (listener.writeQueueFull()) {
-            socket.pause();
-            listener.drainHandler(v -> socket.resume());
-          }
-        });
-    listener.handler(
-        data -> {
-          socket.writeBinaryMessage(data);
-          if (socket.writeQueueFull()) {
-            listener.pause();
-            socket.drainHandler(v -> listener.resume());
-          }
-        });
+    // Bounded by bytes in flight, not by writeQueueFull() alone (qits-3605): the two sockets sit
+    // on different event loops, and a write waiting in the other loop's queue is not counted.
+    BoundedPump.start(socket, listener, listener::write);
+    BoundedPump.start(listener, socket, socket::writeBinaryMessage);
     socket.exceptionHandler(failure -> listener.close());
     listener.exceptionHandler(failure -> socket.close());
     socket.closeHandler(
