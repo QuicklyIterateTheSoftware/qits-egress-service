@@ -70,7 +70,7 @@
         <qits.ingress-core.version>2026.1209.170101</qits.ingress-core.version>
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. -->
-        <qits.certificates-client.version>2026.1209.172956</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1210.10411</qits.certificates-client.version>
         <!-- The user-story framework and the recording service mocks (test scope): the userflow
              catalogue (stories/**IT) boots the PACKAGED service against idp.MockIdp and emits its
              documentation under service/target/userstories/, which the java-service release recipe
