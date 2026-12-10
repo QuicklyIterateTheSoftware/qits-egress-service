@@ -10,7 +10,9 @@ application: qits-egress
 # private edges (below). The PROXY listeners (8081, qits-2620; 8082 over TLS, qits-2759) are not
 # routed by any edge: callers reach them on the wire alias ${QITS_ENVIRONMENT}-qits-egress:8081 and
 # :8082 on qits-private.
-host: egress
+# Cutover to qits-egress-goservice (qits-3709): move Java qits-egress off `egress` onto
+# `egress-java` so qits-dns hands `egress.qits.<domain>` to qits-egress-goservice.
+host: egress-java
 routes: /egress
 health_path: /egress/q/health/ready
 
