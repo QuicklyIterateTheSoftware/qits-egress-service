@@ -5,8 +5,8 @@
 # platform CA (qits-certificates) issued. At startup, and after each anchor change, it CONNECTs to
 # its own listener for api.hetzner.cloud:443, handshakes trusting only the platform anchors, and
 # sends HEAD /v1/ (reads nothing). The route also makes the egress pre-issue a leaf for
-# api.hetzner.cloud. Its secret is the Hetzner DNS token the egress already holds for qits-edge's
-# route (QITS_EGRESS_SECRET_HETZNER_DNS).
+# api.hetzner.cloud. Its secret is the Hetzner DNS token the egress holds for qits-certificates'
+# and qits-dns' routes (QITS_EGRESS_SECRET_HETZNER_DNS).
 version: 1
 routes:
   - name: tls-self-check
