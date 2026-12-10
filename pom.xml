@@ -51,15 +51,15 @@
         <!-- Machine identity: the rollout gate every sibling shares. At least 2026.1125.60148, the
              first release carrying MachineIdentity.actor, which the caller identity of the proxy
              (qits-2620) reads. -->
-        <qits.auth-core.version>2026.1209.132600</qits.auth-core.version>
+        <qits.auth-core.version>2026.1209.170101</qits.auth-core.version>
         <!-- Caller stamping on inbound and outbound HTTP. -->
-        <qits.http-core.version>2026.1209.132600</qits.http-core.version>
+        <qits.http-core.version>2026.1209.170101</qits.http-core.version>
         <!-- The platform trust and this service's own workload certificate (epic qits-2626,
              qits-2759): PlatformTrust.anchorsOnly() is the 8082 listener's client trust, and
              WorkloadCertificate its server certificate. FIRST ADOPTION, pinned by hand at the
              release that carries WorkloadCertificate (qits-2758); maintenance's bumps move it from
              here on, with auth-core and http-core, which it must match. -->
-        <qits.trust-core.version>2026.1209.132600</qits.trust-core.version>
+        <qits.trust-core.version>2026.1209.170101</qits.trust-core.version>
         <!-- OTLP export to qits-observability through the edge, with the `qits` client's bearer:
              the audit lines reach `qits observe` this way. -->
         <qits.telemetry-core.version>2026.1106.507</qits.telemetry-core.version>
@@ -67,10 +67,10 @@
              the edge ran in front of this service. Off until `tls: wildcard` hands over the
              certificate; the library decides that at run time. A first adoption, pinned by hand;
              maintenance's bumps move it from here on. -->
-        <qits.ingress-core.version>2026.1209.132600</qits.ingress-core.version>
+        <qits.ingress-core.version>2026.1209.170101</qits.ingress-core.version>
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. -->
-        <qits.certificates-client.version>2026.1209.124715</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1209.172956</qits.certificates-client.version>
         <!-- The user-story framework and the recording service mocks (test scope): the userflow
              catalogue (stories/**IT) boots the PACKAGED service against idp.MockIdp and emits its
              documentation under service/target/userstories/, which the java-service release recipe
@@ -89,7 +89,7 @@
              golden masters, the body of `PUT /egress/api/grant-table`, bound and indexed by
              contracts/consumer/DeploymentsGrantTableTest (qits-2660: the project-route state). A
              first adoption, pinned by hand; maintenance's bumps move it from here on. -->
-        <qits.deployments-golden-masters.version>2026.1209.115509</qits.deployments-golden-masters.version>
+        <qits.deployments-golden-masters.version>2026.1209.145045</qits.deployments-golden-masters.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <!-- Real PostgreSQL binaries as a maven dependency, spawned by the suite: a clone tests
              green with NO DOCKER, so no Testcontainers and no dev services. -->
